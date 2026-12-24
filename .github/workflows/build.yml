@@ -4,7 +4,7 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
@@ -13,7 +13,7 @@ jobs:
           gradle-version: '8.9'
       - name: Project banao
         run: |
-          mkdir -p src/main/java/com/aira/app
+          mkdir -p src/main/java/com/aira/app src/main/res/xml
           cat > settings.gradle <<'EOF'
           pluginManagement {
             repositories { google(); mavenCentral(); gradlePluginPortal() }
@@ -31,9 +31,15 @@ jobs:
             defaultConfig {
               applicationId 'com.aira.app'
               minSdk 26
-              targetSdk 35
+              targetSdk 34
             }
           }
+          EOF
+          cat > src/main/res/xml/service.xml <<'EOF'
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+            android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+            android:accessibilityFeedbackType="feedbackGeneric"
+            android:canRetrieveWindowContent="true"/>
           EOF
           cat > src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -44,8 +50,43 @@ jobs:
                   <category android:name="android.intent.category.LAUNCHER"/>
                 </intent-filter>
               </activity>
+              <service android:name=".AiraService" android:label="Aira"
+                android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+                android:exported="false">
+                <intent-filter>
+                  <action android:name="android.accessibilityservice.AccessibilityService"/>
+                </intent-filter>
+                <meta-data android:name="android.accessibilityservice"
+                  android:resource="@xml/service"/>
+              </service>
             </application>
           </manifest>
+          EOF
+          cat > src/main/java/com/aira/app/AiraService.java <<'EOF'
+          package com.aira.app;
+          import android.accessibilityservice.AccessibilityService;
+          import android.view.accessibility.AccessibilityEvent;
+          import android.view.accessibility.AccessibilityNodeInfo;
+          public class AiraService extends AccessibilityService {
+            static String last = "Abhi kuch nahi padha";
+            @Override
+            public void onAccessibilityEvent(AccessibilityEvent e) {
+              AccessibilityNodeInfo root = getRootInActiveWindow();
+              if (root == null) return;
+              String app = String.valueOf(root.getPackageName());
+              if (app.equals(getPackageName()) || app.equals("com.android.systemui")) return;
+              StringBuilder s = new StringBuilder();
+              read(root, s);
+              if (s.length() > 0) last = s.toString();
+            }
+            private void read(AccessibilityNodeInfo n, StringBuilder s) {
+              if (n == null || n.isPassword()) return;
+              if (n.getText() != null) s.append(n.getText()).append('\n');
+              for (int i = 0; i < n.getChildCount(); i++) read(n.getChild(i), s);
+            }
+            @Override
+            public void onInterrupt() {}
+          }
           EOF
           cat > src/main/java/com/aira/app/MainActivity.java <<'EOF'
           package com.aira.app;
@@ -53,16 +94,32 @@ jobs:
           import android.content.Intent;
           import android.os.Bundle;
           import android.provider.Settings;
-          import android.widget.Button;
+          import android.widget.*;
           public class MainActivity extends Activity {
+            private TextView text;
             @Override
             protected void onCreate(Bundle b) {
               super.onCreate(b);
-              Button button = new Button(this);
-              button.setText("Settings kholo");
-              button.setOnClickListener(v ->
-                startActivity(new Intent(Settings.ACTION_SETTINGS)));
-              setContentView(button);
+              LinearLayout box = new LinearLayout(this);
+              box.setOrientation(LinearLayout.VERTICAL);
+              box.addView(button("Settings kholo", Settings.ACTION_SETTINGS));
+              box.addView(button("Accessibility chalu karo", Settings.ACTION_ACCESSIBILITY_SETTINGS));
+              text = new TextView(this);
+              box.addView(text);
+              ScrollView scroll = new ScrollView(this);
+              scroll.addView(box);
+              setContentView(scroll);
+            }
+            private Button button(String name, String action) {
+              Button x = new Button(this);
+              x.setText(name);
+              x.setOnClickListener(v -> startActivity(new Intent(action)));
+              return x;
+            }
+            @Override
+            protected void onResume() {
+              super.onResume();
+              text.setText(AiraService.last);
             }
           }
           EOF
